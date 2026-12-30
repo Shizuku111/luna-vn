@@ -8,15 +8,19 @@ export function CloseBehaviorBootstrap() {
     let unlisten: (() => void) | undefined;
 
     void (async () => {
-      const dispose = await getCurrentWindow().onCloseRequested(async (event) => {
-        event.preventDefault();
-        await handleAppCloseRequest();
-      });
-      if (cancelled) {
-        dispose();
-        return;
+      try {
+        const dispose = await getCurrentWindow().onCloseRequested(async (event) => {
+          event.preventDefault();
+          await handleAppCloseRequest();
+        });
+        if (cancelled) {
+          dispose();
+          return;
+        }
+        unlisten = dispose;
+      } catch (error) {
+        console.error("注册窗口关闭监听失败", error);
       }
-      unlisten = dispose;
     })();
 
     return () => {

@@ -153,11 +153,13 @@ export function TitleBarSearch({
   const indexRef = useRef<SearchIndexItem[] | null>(null);
   const indexDirtyRef = useRef(false);
   const dirtyTokenRef = useRef(0);
+  const focusTokenRef = useRef(0);
   const loadPromiseRef = useRef<Promise<SearchIndexItem[]> | null>(null);
   const [query, setQuery] = useState("");
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   const [hits, setHits] = useState<SearchHit[]>([]);
+  const [hitsQuery, setHitsQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
 
   useEffect(() => {
@@ -194,9 +196,13 @@ export function TitleBarSearch({
       }
 
       const tokenAtStart = dirtyTokenRef.current;
+      const focusToken = focusTokenRef.current;
       setLoading(true);
       const promise = buildEntitySearchItems()
         .then((entityItems) => {
+          if (focusToken !== focusTokenRef.current) {
+            return indexRef.current ?? [];
+          }
           const items = mergeIndex(entityItems);
           if (dirtyTokenRef.current === tokenAtStart) {
             indexDirtyRef.current = false;
@@ -220,6 +226,7 @@ export function TitleBarSearch({
     const trimmed = query.trim();
     if (!trimmed) {
       setHits([]);
+      setHitsQuery("");
       setActiveIndex(0);
       return;
     }
@@ -241,6 +248,7 @@ export function TitleBarSearch({
           next.push(...kindHits);
         }
         setHits(next);
+        setHitsQuery(trimmed);
         setActiveIndex(0);
       })();
     }, 120);
@@ -289,12 +297,15 @@ export function TitleBarSearch({
     return groups;
   }, [hits]);
 
-  const showPanel = open && query.trim().length > 0;
+  const trimmedQuery = query.trim();
+  const showPanel = open && trimmedQuery.length > 0;
+  const hitsStale = trimmedQuery !== hitsQuery;
 
   function openHit(hit: SearchHit) {
     setOpen(false);
     setQuery("");
     setHits([]);
+    setHitsQuery("");
     const input = rootRef.current?.querySelector("input");
     if (input instanceof HTMLInputElement) {
       input.blur();
@@ -307,10 +318,12 @@ export function TitleBarSearch({
   function handleChange(event: ChangeEvent<HTMLInputElement>) {
     setQuery(event.target.value);
     setOpen(true);
+    setActiveIndex(0);
   }
 
   function handleFocus() {
     setOpen(true);
+    focusTokenRef.current += 1;
     indexRef.current = null;
     loadPromiseRef.current = null;
   }
@@ -320,18 +333,19 @@ export function TitleBarSearch({
 
     if (event.key === "ArrowDown") {
       event.preventDefault();
-      if (hits.length === 0) return;
+      if (hitsStale || hits.length === 0) return;
       setActiveIndex((index) => (index + 1) % hits.length);
       return;
     }
     if (event.key === "ArrowUp") {
       event.preventDefault();
-      if (hits.length === 0) return;
+      if (hitsStale || hits.length === 0) return;
       setActiveIndex((index) => (index - 1 + hits.length) % hits.length);
       return;
     }
     if (event.key === "Enter") {
       event.preventDefault();
+      if (hitsStale) return;
       const hit = hits[activeIndex];
       if (hit) openHit(hit);
     }
@@ -363,7 +377,7 @@ export function TitleBarSearch({
           className="titlebar-search-results"
           role="listbox"
         >
-          {loading && hits.length === 0 ? (
+          {hitsStale || (loading && hits.length === 0) ? (
             <p className="titlebar-search-empty">搜索中…</p>
           ) : hits.length === 0 ? (
             <p className="titlebar-search-empty">未找到匹配结果</p>

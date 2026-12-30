@@ -1,6 +1,7 @@
+use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 
 use serde::Deserialize;
 use tauri::{AppHandle, Manager, State};
@@ -52,6 +53,14 @@ pub fn init_image_cache(app: &AppHandle) -> Result<ImageCacheRoot, String> {
 }
 
 static IMAGE_CACHE_ROOT: OnceLock<PathBuf> = OnceLock::new();
+static INFLIGHT_SCHEDULES: OnceLock<Mutex<HashSet<(u8, i64)>>> = OnceLock::new();
+
+fn kind_index(kind: EntityImageKind) -> u8 {
+    match kind {
+        EntityImageKind::Character => 0,
+        EntityImageKind::Person => 1,
+    }
+}
 
 pub fn games_dir() -> Option<PathBuf> {
     IMAGE_CACHE_ROOT.get().map(|root| root.join("games"))
@@ -162,25 +171,32 @@ fn lookup_images_value(
 }
 
 fn download_bytes(url: &str) -> Result<Vec<u8>, String> {
-    crate::download::assert_allowed_download_url(url)?;
-    let client = reqwest::blocking::Client::builder()
-        .timeout(std::time::Duration::from_secs(20))
-        .redirect(crate::download::download_redirect_policy())
-        .user_agent(crate::download::APP_USER_AGENT)
-        .build()
-        .map_err(|err| format!("创建下载客户端失败：{}", err))?;
+    crate::download::download_image_bytes(url, "图片")
+}
 
-    let response = client
-        .get(url)
-        .send()
-        .map_err(|err| format!("下载图片失败：{}", err))?;
-    if !response.status().is_success() {
-        return Err(format!("下载图片失败：HTTP {}", response.status()));
+fn source_mark_matches(
+    root: &Path,
+    kind: EntityImageKind,
+    id: i64,
+    preferred: Option<&str>,
+) -> bool {
+    let mark = read_full_source_url(root, kind, id);
+    match (mark.as_deref(), preferred) {
+        (Some(saved), Some(want)) => saved == want,
+        (Some(_), None) => true,
+        (None, Some(_)) => false,
+        (None, None) => true,
     }
-    response
-        .bytes()
-        .map(|bytes| bytes.to_vec())
-        .map_err(|err| format!("读取图片数据失败：{}", err))
+}
+
+fn cached_image_is_current(
+    root: &Path,
+    kind: EntityImageKind,
+    id: i64,
+    preferred: Option<&str>,
+) -> bool {
+    find_full_image(root, kind, id).is_some()
+        && source_mark_matches(root, kind, id, preferred)
 }
 
 fn ensure_entity_image_file(
@@ -199,14 +215,7 @@ fn ensure_entity_image_file(
     let preferred = urls.first().map(String::as_str);
     if !force {
         if let Some(existing) = find_full_image(root, kind, id) {
-            let mark = read_full_source_url(root, kind, id);
-            let mark_ok = match (mark.as_deref(), preferred) {
-                (Some(saved), Some(want)) => saved == want,
-                (Some(_), None) => true,
-                (None, Some(_)) => false,
-                (None, None) => true,
-            };
-            if mark_ok {
+            if source_mark_matches(root, kind, id, preferred) {
                 return Some(existing);
             }
         }
@@ -244,11 +253,19 @@ pub fn schedule_cache_images_value(
     if id <= 0 {
         return;
     }
-    if !force && find_cached(&root, kind, id).is_some() {
+    let Some(preferred_url) = pick_remote_image_url(images) else {
+        return;
+    };
+    if !force && cached_image_is_current(&root, kind, id, Some(&preferred_url)) {
         return;
     }
-    if pick_remote_image_url(images).is_none() {
-        return;
+    let key = (kind_index(kind), id);
+    {
+        let inflight = INFLIGHT_SCHEDULES.get_or_init(|| Mutex::new(HashSet::new()));
+        let mut set = inflight.lock().unwrap_or_else(|err| err.into_inner());
+        if !set.insert(key) {
+            return;
+        }
     }
     let images = images.clone();
 
@@ -257,6 +274,9 @@ pub fn schedule_cache_images_value(
             ensure_entity_image_file_from_images(&root, kind, id, &images, force)
         })
         .await;
+        let inflight = INFLIGHT_SCHEDULES.get_or_init(|| Mutex::new(HashSet::new()));
+        let mut set = inflight.lock().unwrap_or_else(|err| err.into_inner());
+        set.remove(&key);
     });
 }
 
@@ -306,10 +326,6 @@ pub async fn ensure_entity_image(
         .remote_url
         .map(|value| value.trim().to_string())
         .filter(|value| !value.is_empty());
-
-    if let Some(path) = find_cached(&root, kind, id) {
-        return Ok(Some(path.to_string_lossy().into_owned()));
-    }
 
     let db_images = lookup_images_value(&db, kind, id).unwrap_or(None);
     let mut urls = Vec::new();

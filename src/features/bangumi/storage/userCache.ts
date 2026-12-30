@@ -20,8 +20,14 @@ export async function getCachedTokenExpires(): Promise<number | null> {
   return typeof expires === "number" ? expires : null;
 }
 
-export async function setCachedTokenExpires(expires: number): Promise<void> {
-  await store.set(TOKEN_EXPIRES_KEY, expires);
+export async function setCachedTokenExpires(
+  expires: number | null,
+): Promise<void> {
+  if (expires == null) {
+    await store.delete(TOKEN_EXPIRES_KEY);
+  } else {
+    await store.set(TOKEN_EXPIRES_KEY, expires);
+  }
   await store.save();
 }
 

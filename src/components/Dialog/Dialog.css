@@ -20,6 +20,10 @@
   cursor: default;
 }
 
+.ui-dialog:focus {
+  outline: none;
+}
+
 .ui-dialog {
   position: relative;
   z-index: 1;

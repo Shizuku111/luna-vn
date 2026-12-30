@@ -19,7 +19,7 @@ export type BangumiUser = {
 export type BangumiTokenStatus = {
   access_token: string;
   client_id?: string;
-  expires: number;
+  expires: number | null;
   scope?: string | null;
   user_id?: number;
 };

@@ -61,7 +61,7 @@ export function AppUpdateProvider({ content }: { content: ReactNode }) {
     setInstalling(true);
     const loadingId = MessagePlugin.loading("正在下载更新，请稍候…");
     try {
-      await downloadAndInstallUpdate(downloadUrl);
+      await downloadAndInstallUpdate();
       MessagePlugin.success("已启动安装程序，应用即将退出");
     } catch (err) {
       MessagePlugin.error(toErrorMessage(err, "安装更新失败"));

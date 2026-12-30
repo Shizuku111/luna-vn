@@ -1,7 +1,6 @@
 import { api } from "@/utils/request";
 import { BANGUMI_OAUTH_BASE } from "./constants";
 import {
-  BangumiApiError,
   type BangumiSearchSubject,
   type BangumiSearchSubjectsFilter,
   type BangumiSearchSubjectsResult,
@@ -26,26 +25,11 @@ export async function getMe(): Promise<BangumiUser> {
 }
 
 export async function getTokenStatus(): Promise<BangumiTokenStatus> {
-  const data = await api.post<
-    BangumiTokenStatus & {
-      error?: string;
-      error_description?: string;
-    }
-  >({
+  return api.post<BangumiTokenStatus>({
     url: `${BANGUMI_OAUTH_BASE}/oauth/token_status`,
-    withToken: false,
-    authQuery: true,
+    data: null,
     errorMessage: "获取令牌状态失败",
   });
-
-  if (!data.expires) {
-    throw new BangumiApiError(
-      data.error_description || data.error || "令牌无效或已过期",
-      401,
-    );
-  }
-
-  return data;
 }
 
 export type SearchSubjectsOptions = {

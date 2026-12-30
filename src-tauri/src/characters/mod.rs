@@ -611,6 +611,9 @@ pub fn list_library_characters(
               gender, blood_type, birth_year, birth_mon, birth_day,
               nsfw, favorite, created_at, updated_at
             FROM characters
+            WHERE EXISTS (
+              SELECT 1 FROM game_characters gc WHERE gc.character_id = characters.id
+            )
             ORDER BY name COLLATE NOCASE ASC, id ASC
             "#,
         )

@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
+import { MessagePlugin } from "@/components/Message";
 import { setBangumiMaxConcurrent as applyBangumiMaxConcurrent } from "@/features/bangumi/bangumiConcurrency";
+import { toErrorMessage } from "@/utils/errorMessage";
 import { applyAppearance } from "./applyAppearance";
 import {
   getLaunchAtStartup,
@@ -89,29 +91,62 @@ export function useSettingsController() {
 
   const setShowOriginalName = useCallback((value: boolean) => {
     setShowOriginalNameState(value);
-    void saveShowOriginalName(value);
+    void saveShowOriginalName(value).catch((err) => {
+      setShowOriginalNameState((current) => (current === value ? !value : current));
+      MessagePlugin.error(toErrorMessage(err, "保存显示设置失败"));
+    });
   }, []);
 
   const setShowNsfw = useCallback(async (value: boolean) => {
     setShowNsfwState(value);
-    await saveShowNsfw(value);
+    try {
+      await saveShowNsfw(value);
+    } catch (err) {
+      setShowNsfwState((current) => (current === value ? !value : current));
+      MessagePlugin.error(toErrorMessage(err, "保存 NSFW 设置失败"));
+    }
   }, []);
 
-  const setAppearance = useCallback((value: AppearanceModeValue) => {
-    setAppearanceState(value);
-    applyAppearance(value);
-    void saveAppearance(value);
-  }, []);
+  const setAppearance = useCallback(
+    (value: AppearanceModeValue) => {
+      const previous = appearance;
+      setAppearanceState(value);
+      applyAppearance(value);
+      void saveAppearance(value).catch((err) => {
+        setAppearanceState((current) => {
+          if (current !== value) return current;
+          applyAppearance(previous);
+          return previous;
+        });
+        MessagePlugin.error(toErrorMessage(err, "保存外观设置失败"));
+      });
+    },
+    [appearance],
+  );
 
-  const setLEPath = useCallback((value: string) => {
-    setLEPathState(value);
-    void saveLEPath(value);
-  }, []);
+  const setLEPath = useCallback(
+    (value: string) => {
+      const previous = LEPath;
+      setLEPathState(value);
+      void saveLEPath(value).catch((err) => {
+        setLEPathState((current) => (current === value ? previous : current));
+        MessagePlugin.error(toErrorMessage(err, "保存 Locale Emulator 路径失败"));
+      });
+    },
+    [LEPath],
+  );
 
-  const setCloseBehavior = useCallback((value: CloseBehaviorValue) => {
-    setCloseBehaviorState(value);
-    void saveCloseBehavior(value);
-  }, []);
+  const setCloseBehavior = useCallback(
+    (value: CloseBehaviorValue) => {
+      const previous = closeBehavior;
+      setCloseBehaviorState(value);
+      void saveCloseBehavior(value).catch((err) => {
+        setCloseBehaviorState((current) => (current === value ? previous : current));
+        MessagePlugin.error(toErrorMessage(err, "保存关闭行为失败"));
+      });
+    },
+    [closeBehavior],
+  );
 
   const setLaunchAtStartup = useCallback(async (value: boolean) => {
     setLaunchAtStartupState(value);
@@ -123,12 +158,23 @@ export function useSettingsController() {
     }
   }, []);
 
-  const setBangumiMaxConcurrent = useCallback((value: number) => {
-    const next = clampBangumiMaxConcurrent(value);
-    setBangumiMaxConcurrentState(next);
-    applyBangumiMaxConcurrent(next);
-    void saveBangumiMaxConcurrent(next);
-  }, []);
+  const setBangumiMaxConcurrent = useCallback(
+    (value: number) => {
+      const next = clampBangumiMaxConcurrent(value);
+      const previous = bangumiMaxConcurrent;
+      setBangumiMaxConcurrentState(next);
+      applyBangumiMaxConcurrent(next);
+      void saveBangumiMaxConcurrent(next).catch((err) => {
+        setBangumiMaxConcurrentState((current) => {
+          if (current !== next) return current;
+          applyBangumiMaxConcurrent(previous);
+          return previous;
+        });
+        MessagePlugin.error(toErrorMessage(err, "保存并发设置失败"));
+      });
+    },
+    [bangumiMaxConcurrent],
+  );
 
   return {
     showOriginalName,

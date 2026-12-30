@@ -2,6 +2,7 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
@@ -38,6 +39,13 @@ function resolveErrorMessage(err: unknown) {
   return "请求失败";
 }
 
+function isAuthFailure(err: unknown) {
+  return (
+    err instanceof BangumiApiError &&
+    (err.status === 401 || err.status === 403)
+  );
+}
+
 function useBangumiControllerState(): BangumiControllerValue {
   const [token, setToken] = useState("");
   const [user, setUser] = useState<BangumiUser | null>(null);
@@ -45,16 +53,25 @@ function useBangumiControllerState(): BangumiControllerValue {
   const [loading, setLoading] = useState(false);
   const [hydrating, setHydrating] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const savedTokenRef = useRef<string | null>(null);
 
   const syncSession = useCallback(async () => {
-    const [me, status] = await Promise.all([getMe(), getTokenStatus()]);
+    const [meResult, statusResult] = await Promise.allSettled([
+      getMe(),
+      getTokenStatus(),
+    ]);
+    if (meResult.status === "rejected") {
+      throw meResult.reason;
+    }
+    const me = meResult.value;
+    const expires =
+      statusResult.status === "fulfilled" ? statusResult.value.expires : null;
 
     setUser(me);
-    setTokenExpiresAt(formatTimestampToDateTime(status.expires));
-    await Promise.all([
-      setCachedUser(me),
-      setCachedTokenExpires(status.expires),
-    ]);
+    setTokenExpiresAt(
+      expires == null ? null : formatTimestampToDateTime(expires),
+    );
+    await Promise.all([setCachedUser(me), setCachedTokenExpires(expires)]);
     return me;
   }, []);
 
@@ -73,6 +90,7 @@ function useBangumiControllerState(): BangumiControllerValue {
 
         if (storedToken) {
           setToken(storedToken);
+          savedTokenRef.current = storedToken.trim();
         }
         if (cachedUser) {
           setUser(cachedUser);
@@ -91,10 +109,12 @@ function useBangumiControllerState(): BangumiControllerValue {
             if (cancelled) return;
             const message = resolveErrorMessage(err);
             setError(message);
-            setUser(null);
-            setTokenExpiresAt(null);
-            await clearCachedSession();
-            MessagePlugin.error(message);
+            if (isAuthFailure(err)) {
+              setUser(null);
+              setTokenExpiresAt(null);
+              await clearCachedSession();
+              MessagePlugin.error(message);
+            }
           } finally {
             if (!cancelled) {
               setLoading(false);
@@ -120,6 +140,7 @@ function useBangumiControllerState(): BangumiControllerValue {
   }, []);
 
   const logout = useCallback(async () => {
+    savedTokenRef.current = null;
     setToken("");
     setUser(null);
     setTokenExpiresAt(null);
@@ -147,9 +168,11 @@ function useBangumiControllerState(): BangumiControllerValue {
     } catch (err) {
       const message = resolveErrorMessage(err);
       setError(message);
-      setUser(null);
-      setTokenExpiresAt(null);
-      await clearCachedSession();
+      if (isAuthFailure(err)) {
+        setUser(null);
+        setTokenExpiresAt(null);
+        await clearCachedSession();
+      }
       MessagePlugin.error(message);
       return null;
     } finally {
@@ -160,6 +183,9 @@ function useBangumiControllerState(): BangumiControllerValue {
   const saveToken = useCallback(
     async (nextToken = token) => {
       const trimmed = nextToken.trim();
+      if (trimmed === (savedTokenRef.current ?? "") && !error) {
+        return user;
+      }
       setToken(trimmed);
       setError(null);
 
@@ -169,9 +195,10 @@ function useBangumiControllerState(): BangumiControllerValue {
       }
 
       await setStoredToken(trimmed);
+      savedTokenRef.current = trimmed;
       return fetchSession();
     },
-    [fetchSession, logout, token],
+    [error, fetchSession, logout, token, user],
   );
 
   const searchSubjects = useCallback(async (keyword: string) => {

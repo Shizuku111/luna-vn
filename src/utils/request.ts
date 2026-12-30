@@ -1,5 +1,8 @@
 import { fetch } from "@tauri-apps/plugin-http";
-import { getBangumiMaxConcurrent } from "@/features/bangumi/bangumiConcurrency";
+import {
+  getBangumiMaxConcurrent,
+  subscribeBangumiMaxConcurrency,
+} from "@/features/bangumi/bangumiConcurrency";
 import {
   BANGUMI_API_BASE,
   BANGUMI_USER_AGENT,
@@ -16,11 +19,49 @@ export type ApiRequestOptions = {
   data?: unknown;
   errorMessage?: string;
   withToken?: boolean;
-  authQuery?: boolean;
 };
 
 let activeBangumiRequests = 0;
 const bangumiWaiters: Array<() => void> = [];
+
+const MAX_REQUEST_ATTEMPTS = 3;
+const RETRY_BASE_DELAY_MS = 400;
+const RETRY_MAX_DELAY_MS = 5000;
+const RETRYABLE_STATUSES = new Set([408, 429, 500, 502, 503, 504]);
+
+function sleep(ms: number) {
+  return new Promise<void>((resolve) => {
+    globalThis.setTimeout(resolve, ms);
+  });
+}
+
+function parseRetryAfter(response: Response): number | null {
+  const raw = response.headers.get("Retry-After");
+  if (!raw) return null;
+  const seconds = Number(raw.trim());
+  if (Number.isFinite(seconds) && seconds >= 0) {
+    return seconds * 1000;
+  }
+  const date = Date.parse(raw);
+  if (!Number.isNaN(date)) {
+    return Math.max(0, date - Date.now());
+  }
+  return null;
+}
+
+function pumpBangumiWaiters() {
+  while (
+    bangumiWaiters.length > 0 &&
+    activeBangumiRequests < getBangumiMaxConcurrent()
+  ) {
+    const next = bangumiWaiters.shift();
+    if (!next) break;
+    activeBangumiRequests += 1;
+    next();
+  }
+}
+
+subscribeBangumiMaxConcurrency(pumpBangumiWaiters);
 
 function acquireBangumiSlot(): Promise<void> {
   if (activeBangumiRequests < getBangumiMaxConcurrent()) {
@@ -33,12 +74,8 @@ function acquireBangumiSlot(): Promise<void> {
 }
 
 function releaseBangumiSlot() {
-  const next = bangumiWaiters.shift();
-  if (next) {
-    next();
-    return;
-  }
   activeBangumiRequests = Math.max(0, activeBangumiRequests - 1);
+  pumpBangumiWaiters();
 }
 
 async function withBangumiConcurrencyLimit<T>(
@@ -76,20 +113,17 @@ async function request<T>(
     data,
     errorMessage,
     withToken = true,
-    authQuery = false,
   }: ApiRequestOptions,
 ): Promise<T> {
   return withBangumiConcurrencyLimit(async () => {
     const token = (await getStoredToken())?.trim() || null;
     const query: QueryParams = { ...params };
 
-    if (authQuery && token) {
-      query.access_token = token;
-    }
-
     const headers: Record<string, string> = {
       "User-Agent": BANGUMI_USER_AGENT,
       Accept: "application/json",
+      // 空值会让 plugin-http 省略自动注入的 WebView Origin，bgm.tv 的 Cloudflare 会对此返回 403
+      Origin: "",
     };
 
     if (data !== undefined) {
@@ -109,16 +143,50 @@ async function request<T>(
       init.body = JSON.stringify(data);
     }
 
-    const response = await fetch(resolveUrl(url, query), init);
+    const resolvedUrl = resolveUrl(url, query);
 
-    if (!response.ok) {
+    for (let attempt = 0; ; attempt += 1) {
+      let response: Response;
+      try {
+        response = await fetch(resolvedUrl, init);
+      } catch (err) {
+        if (attempt < MAX_REQUEST_ATTEMPTS - 1) {
+          await sleep(
+            Math.min(
+              RETRY_MAX_DELAY_MS,
+              RETRY_BASE_DELAY_MS * 2 ** attempt,
+            ),
+          );
+          continue;
+        }
+        throw err;
+      }
+
+      if (response.ok) {
+        return (await response.json()) as T;
+      }
+
+      if (
+        RETRYABLE_STATUSES.has(response.status) &&
+        attempt < MAX_REQUEST_ATTEMPTS - 1
+      ) {
+        const delay =
+          parseRetryAfter(response) ??
+          RETRY_BASE_DELAY_MS * 2 ** attempt;
+        try {
+          await response.body?.cancel();
+        } catch {
+          // ignore body cancel failures before retrying
+        }
+        await sleep(Math.min(RETRY_MAX_DELAY_MS, Math.max(0, delay)));
+        continue;
+      }
+
       throw new BangumiApiError(
         `${errorMessage ?? "请求失败"}（${response.status}）`,
         response.status,
       );
     }
-
-    return (await response.json()) as T;
   });
 }
 

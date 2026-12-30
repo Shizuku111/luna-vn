@@ -49,18 +49,12 @@ pub fn run() {
             None,
         ))
         .setup(|app| {
-            let db = db::init_db(app.handle()).map_err(|err| {
-                Box::<dyn std::error::Error>::from(err)
-            })?;
-            let image_cache = image_cache::init_image_cache(app.handle()).map_err(|err| {
-                Box::<dyn std::error::Error>::from(err)
-            })?;
+            let db = db::init_db(app.handle())?;
+            let image_cache = image_cache::init_image_cache(app.handle())?;
             app.manage(db);
             app.manage(image_cache);
             app.manage(games::BatchImportScanControl::default());
-            tray::setup_system_tray(app.handle()).map_err(|err| {
-                Box::<dyn std::error::Error>::from(err)
-            })?;
+            tray::setup_system_tray(app.handle())?;
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

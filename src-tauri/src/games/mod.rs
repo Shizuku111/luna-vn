@@ -2,18 +2,19 @@ use rusqlite::{params, Connection, Row};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::db::{chrono_like_now, LibraryDb};
+use crate::image_cache::{self, EntityImageKind, ImageCacheRoot};
 
 mod cover;
 mod meta;
 pub mod relations;
 use cover::{
-    attach_cover_path, finalize_game_cover, find_local_cover,
-    install_cover_from_path, new_local_cover_stem,
-    relocate_local_cover, remove_local_covers,
-    remove_luna_vn_dir,
+    attach_cover_path, attach_cover_paths, finalize_game_cover,
+    install_cover_bytes, install_cover_from_path, local_cover_map,
+    new_local_cover_stem, read_cover_source, relocate_local_cover,
+    remove_local_covers, remove_local_covers_except, remove_luna_vn_dir,
 };
 use meta::write_launch_meta;
 
@@ -339,9 +340,21 @@ fn insert_game_log(
 }
 
 #[tauri::command]
-pub fn save_library_game(
+pub async fn save_library_game(
     app: AppHandle,
-    db: State<'_, LibraryDb>,
+    game: SaveLibraryGameInput,
+) -> Result<SavedLibraryGame, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let db = app.state::<LibraryDb>();
+        save_library_game_blocking(&app, db.inner(), game)
+    })
+    .await
+    .map_err(|err| err.to_string())?
+}
+
+fn save_library_game_blocking(
+    app: &AppHandle,
+    db: &LibraryDb,
     game: SaveLibraryGameInput,
 ) -> Result<SavedLibraryGame, String> {
     let conn = db.0.lock().map_err(|err| err.to_string())?;
@@ -420,11 +433,11 @@ pub fn save_library_game(
     let game_id = saved_game.id;
     let launch_path = saved_game.launch_path.clone();
     drop(conn);
-    notify_game_logs_changed(&app);
+    notify_game_logs_changed(app);
 
     let saved_game = finalize_game_cover(saved_game);
     if let Err(err) = write_launch_meta(&saved_game) {
-        cleanup_failed_new_import(&db, game_id, saved_game.bangumi_id, &launch_path);
+        cleanup_failed_new_import(db, game_id, saved_game.bangumi_id, &launch_path);
         return Err(err);
     }
 
@@ -446,9 +459,21 @@ fn next_manual_bangumi_id(conn: &Connection) -> Result<i64, String> {
 }
 
 #[tauri::command]
-pub fn save_manual_library_game(
+pub async fn save_manual_library_game(
     app: AppHandle,
-    db: State<'_, LibraryDb>,
+    game: SaveManualLibraryGameInput,
+) -> Result<SavedLibraryGame, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let db = app.state::<LibraryDb>();
+        save_manual_library_game_blocking(&app, db.inner(), game)
+    })
+    .await
+    .map_err(|err| err.to_string())?
+}
+
+fn save_manual_library_game_blocking(
+    app: &AppHandle,
+    db: &LibraryDb,
     game: SaveManualLibraryGameInput,
 ) -> Result<SavedLibraryGame, String> {
     let name = game.name.trim();
@@ -536,7 +561,7 @@ pub fn save_manual_library_game(
     let bangumi_id = saved_game.bangumi_id;
     let launch_path = saved_game.launch_path.clone();
     drop(conn);
-    notify_game_logs_changed(&app);
+    notify_game_logs_changed(app);
 
     let finish = (|| -> Result<LibraryGame, String> {
         if let Some(source) = game
@@ -559,7 +584,7 @@ pub fn save_manual_library_game(
     let saved_game = match finish {
         Ok(game) => game,
         Err(err) => {
-            cleanup_failed_new_import(&db, game_id, bangumi_id, &launch_path);
+            cleanup_failed_new_import(db, game_id, bangumi_id, &launch_path);
             return Err(err);
         }
     };
@@ -571,8 +596,20 @@ pub fn save_manual_library_game(
 }
 
 #[tauri::command]
-pub fn update_library_game(
-    db: State<'_, LibraryDb>,
+pub async fn update_library_game(
+    app: AppHandle,
+    game: UpdateLibraryGameInput,
+) -> Result<LibraryGame, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let db = app.state::<LibraryDb>();
+        update_library_game_blocking(db.inner(), game)
+    })
+    .await
+    .map_err(|err| err.to_string())?
+}
+
+fn update_library_game_blocking(
+    db: &LibraryDb,
     game: UpdateLibraryGameInput,
 ) -> Result<LibraryGame, String> {
     if game.bangumi_id == 0 {
@@ -588,8 +625,19 @@ pub fn update_library_game(
         return Err("请选择启动程序".to_string());
     }
 
-    let conn = db.0.lock().map_err(|err| err.to_string())?;
-    let previous = conn
+    let cover_bytes = match game
+        .cover_source_path
+        .as_ref()
+        .map(|value| value.trim())
+        .filter(|value| !value.is_empty())
+    {
+        Some(source) => Some(read_cover_source(source)?),
+        None => None,
+    };
+
+    let mut conn = db.0.lock().map_err(|err| err.to_string())?;
+    let tx = conn.transaction().map_err(|err| err.to_string())?;
+    let previous = tx
         .query_row(
             &format!("{GAME_SELECT_SQL} WHERE id = ?1"),
             params![game.id],
@@ -617,7 +665,7 @@ pub fn update_library_game(
             .map_err(|err| err.to_string())?;
         let nsfw = if subject.nsfw.unwrap_or(false) { 1 } else { 0 };
 
-        conn.execute(
+        tx.execute(
             r#"
             UPDATE games
             SET bangumi_id = ?1,
@@ -657,7 +705,7 @@ pub fn update_library_game(
             ],
         )
     } else {
-        conn.execute(
+        tx.execute(
             r#"
             UPDATE games
             SET bangumi_id = ?1,
@@ -691,35 +739,35 @@ pub fn update_library_game(
     }
 
     let previous_bangumi_id = previous.bangumi_id;
-    let mut saved_game = conn
+    let mut saved_game = tx
         .query_row(
             &format!("{GAME_SELECT_SQL} WHERE id = ?1"),
             params![game.id],
             map_game_row,
         )
         .map_err(|_| "游戏不存在".to_string())?;
-    saved_game = attach_archive(&conn, saved_game)?;
+    saved_game = attach_archive(&tx, saved_game)?;
+
+    write_launch_meta(&saved_game)?;
+
+    let installed_cover = match cover_bytes.as_deref() {
+        Some(bytes) => install_cover_bytes(saved_game.bangumi_id, bytes)?,
+        None => None,
+    };
+    tx.commit().map_err(|err| err.to_string())?;
     drop(conn);
 
-    if let Some(source) = game
-        .cover_source_path
-        .as_ref()
-        .map(|value| value.trim())
-        .filter(|value| !value.is_empty())
-    {
-        remove_local_covers(saved_game.bangumi_id);
+    if let Some(keep) = installed_cover.as_deref() {
+        remove_local_covers_except(saved_game.bangumi_id, keep);
         if previous_bangumi_id != saved_game.bangumi_id {
             remove_local_covers(previous_bangumi_id);
         }
-        if let Some((dir, stem)) = new_local_cover_stem(saved_game.bangumi_id) {
-            install_cover_from_path(source, &dir, &stem)?;
-        }
-    } else if game.update_cover.unwrap_or(false) {
+    } else if cover_bytes.is_none() && game.update_cover.unwrap_or(false) {
         remove_local_covers(previous_bangumi_id);
         if previous_bangumi_id != saved_game.bangumi_id {
             remove_local_covers(saved_game.bangumi_id);
         }
-    } else if previous_bangumi_id != saved_game.bangumi_id {
+    } else if cover_bytes.is_none() && previous_bangumi_id != saved_game.bangumi_id {
         if replace_subject {
             remove_local_covers(previous_bangumi_id);
             remove_local_covers(saved_game.bangumi_id);
@@ -729,7 +777,6 @@ pub fn update_library_game(
     }
 
     saved_game = finalize_game_cover(saved_game);
-    write_launch_meta(&saved_game)?;
     Ok(saved_game)
 }
 
@@ -755,7 +802,7 @@ fn list_library_game_rows(db: &LibraryDb) -> Result<Vec<LibraryGame>, String> {
 #[tauri::command]
 pub fn list_library_games(db: State<'_, LibraryDb>) -> Result<Vec<LibraryGame>, String> {
     let games = list_library_game_rows(&db)?;
-    Ok(games.into_iter().map(attach_cover_path).collect())
+    Ok(attach_cover_paths(games))
 }
 
 #[tauri::command]
@@ -773,12 +820,20 @@ pub fn get_library_game(db: State<'_, LibraryDb>, id: i64) -> Result<LibraryGame
 }
 
 #[tauri::command]
-pub fn ensure_library_game_cover(db: State<'_, LibraryDb>, id: i64) -> Result<LibraryGame, String> {
-    let game = {
-        let conn = db.0.lock().map_err(|err| err.to_string())?;
-        fetch_game_row_by_id(&conn, id)?
-    };
-    Ok(finalize_game_cover(game))
+pub async fn ensure_library_game_cover(
+    app: AppHandle,
+    id: i64,
+) -> Result<LibraryGame, String> {
+    tauri::async_runtime::spawn_blocking(move || -> Result<LibraryGame, String> {
+        let db = app.state::<LibraryDb>();
+        let game = {
+            let conn = db.0.lock().map_err(|err| err.to_string())?;
+            fetch_game_row_by_id(&conn, id)?
+        };
+        Ok(finalize_game_cover(game))
+    })
+    .await
+    .map_err(|err| err.to_string())?
 }
 
 #[tauri::command]
@@ -1070,8 +1125,12 @@ pub fn launch_library_game(
             return Err("转区启动已开启，请先配置 Locale Emulator".to_string());
         };
         let le = std::path::Path::new(&le_path);
-        if !le.is_file() {
-            return Err("Locale Emulator 程序不存在".to_string());
+        let expected_program = le
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name.eq_ignore_ascii_case("LEProc.exe"));
+        if !le.is_file() || !expected_program {
+            return Err("Locale Emulator 程序无效，请选择 LEProc.exe".to_string());
         }
 
         std::process::Command::new(le)
@@ -1114,8 +1173,11 @@ pub fn launch_library_game(
 #[tauri::command]
 pub fn reveal_library_game(path: String) -> Result<(), String> {
     let launch = std::path::Path::new(&path);
-    if !launch.exists() {
+    if !launch.is_absolute() || !launch.exists() {
         return Err("启动程序不存在".to_string());
+    }
+    if path.chars().any(|ch| ch == '"' || ch.is_control()) {
+        return Err("路径包含无效字符".to_string());
     }
 
     #[cfg(target_os = "windows")]
@@ -1126,7 +1188,7 @@ pub fn reveal_library_game(path: String) -> Result<(), String> {
             .raw_arg(format!("/select,\"{}\"", path))
             .spawn()
             .map_err(|err| format!("打开文件夹失败：{}", err))?;
-        return Ok(());
+        Ok(())
     }
 
     #[cfg(not(target_os = "windows"))]
@@ -1158,7 +1220,11 @@ pub fn reveal_library_game(path: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn delete_library_game(db: State<'_, LibraryDb>, id: i64) -> Result<(), String> {
+pub fn delete_library_game(
+    db: State<'_, LibraryDb>,
+    cache: State<'_, ImageCacheRoot>,
+    id: i64,
+) -> Result<(), String> {
     let mut conn = db.0.lock().map_err(|err| err.to_string())?;
 
     let (launch_path, bangumi_id): (String, i64) = conn
@@ -1186,11 +1252,87 @@ pub fn delete_library_game(db: State<'_, LibraryDb>, id: i64) -> Result<(), Stri
         return Err("游戏不存在".to_string());
     }
 
+    let orphan_characters: Vec<i64> = {
+        let mut stmt = tx
+            .prepare(
+                r#"
+                SELECT id FROM characters c
+                WHERE NOT EXISTS (
+                  SELECT 1 FROM game_characters gc WHERE gc.character_id = c.id
+                )
+                "#,
+            )
+            .map_err(|err| err.to_string())?;
+        let rows = stmt
+            .query_map([], |row| row.get(0))
+            .map_err(|err| err.to_string())?;
+        let mut ids = Vec::new();
+        for row in rows {
+            ids.push(row.map_err(|err| err.to_string())?);
+        }
+        ids
+    };
+    for character_id in &orphan_characters {
+        tx.execute(
+            "DELETE FROM character_persons WHERE character_id = ?1",
+            params![character_id],
+        )
+        .map_err(|err| err.to_string())?;
+        tx.execute(
+            "DELETE FROM characters WHERE id = ?1",
+            params![character_id],
+        )
+        .map_err(|err| err.to_string())?;
+    }
+
+    let orphan_persons: Vec<i64> = {
+        let mut stmt = tx
+            .prepare(
+                r#"
+                SELECT id FROM persons p
+                WHERE NOT EXISTS (
+                  SELECT 1 FROM game_persons gp WHERE gp.person_id = p.id
+                )
+                AND NOT EXISTS (
+                  SELECT 1 FROM character_persons cp WHERE cp.person_id = p.id
+                )
+                "#,
+            )
+            .map_err(|err| err.to_string())?;
+        let rows = stmt
+            .query_map([], |row| row.get(0))
+            .map_err(|err| err.to_string())?;
+        let mut ids = Vec::new();
+        for row in rows {
+            ids.push(row.map_err(|err| err.to_string())?);
+        }
+        ids
+    };
+    for person_id in &orphan_persons {
+        tx.execute(
+            "DELETE FROM character_persons WHERE person_id = ?1",
+            params![person_id],
+        )
+        .map_err(|err| err.to_string())?;
+        tx.execute("DELETE FROM persons WHERE id = ?1", params![person_id])
+            .map_err(|err| err.to_string())?;
+    }
+
     tx.commit().map_err(|err| err.to_string())?;
 
+    for character_id in orphan_characters {
+        image_cache::remove_cached(&cache.0, EntityImageKind::Character, character_id);
+    }
+    for person_id in orphan_persons {
+        image_cache::remove_cached(&cache.0, EntityImageKind::Person, person_id);
+    }
     remove_local_covers(bangumi_id);
     remove_luna_vn_dir(&launch_path);
     Ok(())
+}
+
+pub(crate) fn remove_luna_vn_meta(launch_path: &str) {
+    remove_luna_vn_dir(launch_path);
 }
 
 fn cleanup_failed_new_import(
@@ -1252,13 +1394,28 @@ pub fn cancel_batch_import_scan(scan: State<'_, BatchImportScanControl>) {
 }
 
 #[tauri::command]
-pub fn scan_batch_import_root(
+pub async fn scan_batch_import_root(
+    app: AppHandle,
     root_path: String,
-    db: State<'_, LibraryDb>,
-    scan: State<'_, BatchImportScanControl>,
 ) -> Result<Vec<BatchImportScanItem>, String> {
-    scan.cancel.store(false, Ordering::SeqCst);
+    {
+        let scan = app.state::<BatchImportScanControl>();
+        scan.cancel.store(false, Ordering::SeqCst);
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let db = app.state::<LibraryDb>();
+        let scan = app.state::<BatchImportScanControl>();
+        scan_batch_import_root_blocking(&root_path, db.inner(), scan.inner())
+    })
+    .await
+    .map_err(|err| err.to_string())?
+}
 
+fn scan_batch_import_root_blocking(
+    root_path: &str,
+    db: &LibraryDb,
+    scan: &BatchImportScanControl,
+) -> Result<Vec<BatchImportScanItem>, String> {
     let root = std::path::Path::new(root_path.trim());
     if !root.is_dir() {
         return Err("根文件夹不存在或不可用".to_string());
@@ -1401,7 +1558,7 @@ fn map_game_log_query_row(row: &Row<'_>) -> rusqlite::Result<GameLogRow> {
     ))
 }
 
-fn finish_game_log_item(row: GameLogRow) -> GameLogItem {
+fn finish_game_log_item(row: GameLogRow, covers: &HashMap<i64, std::path::PathBuf>) -> GameLogItem {
     let (
         id,
         game_id,
@@ -1416,9 +1573,8 @@ fn finish_game_log_item(row: GameLogRow) -> GameLogItem {
         nsfw,
     ) = row;
 
-    let cover = find_local_cover(bangumi_id);
-    let cover_path = cover
-        .as_ref()
+    let cover_path = covers
+        .get(&bangumi_id)
         .map(|path| path.to_string_lossy().into_owned());
     let infobox = infobox_raw.and_then(|value| serde_json::from_str(&value).ok());
 
@@ -1480,7 +1636,11 @@ pub fn list_recent_game_logs(
         items
     };
 
-    Ok(rows.into_iter().map(finish_game_log_item).collect())
+    let covers = local_cover_map();
+    Ok(rows
+        .into_iter()
+        .map(|row| finish_game_log_item(row, &covers))
+        .collect())
 }
 
 #[tauri::command]
@@ -1527,6 +1687,10 @@ pub fn list_library_game_logs(
         items
     };
 
-    Ok(rows.into_iter().map(finish_game_log_item).collect())
+    let covers = local_cover_map();
+    Ok(rows
+        .into_iter()
+        .map(|row| finish_game_log_item(row, &covers))
+        .collect())
 }
 

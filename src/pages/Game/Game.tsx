@@ -656,7 +656,11 @@ export function GamePage({
         applyGameUpdate(updated);
         onUpdated?.(updated);
       } catch (err) {
-        setGame(previous);
+        setGame((current) =>
+          current && current.id === previous.id
+            ? { ...current, status: previous.status }
+            : current,
+        );
         MessagePlugin.error(toErrorMessage(err, "更新状态失败"));
       } finally {
         statusUpdatingRef.current = false;

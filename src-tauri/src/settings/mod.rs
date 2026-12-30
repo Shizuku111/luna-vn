@@ -10,8 +10,22 @@ pub fn clear_library_data(
     db: State<'_, LibraryDb>,
     cache: State<'_, ImageCacheRoot>,
 ) -> Result<(), String> {
-    let conn = db.0.lock().map_err(|err| err.to_string())?;
-    conn.execute_batch(
+    let mut conn = db.0.lock().map_err(|err| err.to_string())?;
+    let tx = conn.transaction().map_err(|err| err.to_string())?;
+    let launch_paths: Vec<String> = {
+        let mut stmt = tx
+            .prepare("SELECT launch_path FROM games")
+            .map_err(|err| err.to_string())?;
+        let rows = stmt
+            .query_map([], |row| row.get(0))
+            .map_err(|err| err.to_string())?;
+        let mut paths = Vec::new();
+        for row in rows {
+            paths.push(row.map_err(|err| err.to_string())?);
+        }
+        paths
+    };
+    tx.execute_batch(
         r#"
         DELETE FROM game_characters;
         DELETE FROM character_persons;
@@ -27,7 +41,11 @@ pub fn clear_library_data(
         "#,
     )
     .map_err(|err| err.to_string())?;
+    tx.commit().map_err(|err| err.to_string())?;
     drop(conn);
+    for launch_path in launch_paths {
+        crate::games::remove_luna_vn_meta(&launch_path);
+    }
     image_cache::clear_all(&cache.0)?;
     Ok(())
 }
@@ -49,7 +67,7 @@ pub fn open_image_cache_dir(cache: State<'_, ImageCacheRoot>) -> Result<(), Stri
             .arg(&cache.0)
             .spawn()
             .map_err(|err| format!("打开缓存目录失败：{}", err))?;
-        return Ok(());
+        Ok(())
     }
 
     #[cfg(target_os = "macos")]

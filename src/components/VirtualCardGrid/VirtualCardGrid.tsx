@@ -102,7 +102,18 @@ export function VirtualCardGrid<T>({
 
     const observer = new ResizeObserver(updateMetrics);
     observer.observe(list);
-    if (scroll) observer.observe(scroll);
+    if (scroll) {
+      observer.observe(scroll);
+      let current: Element | null = list;
+      while (current && current !== scroll) {
+        let sibling = current.previousElementSibling;
+        while (sibling) {
+          observer.observe(sibling);
+          sibling = sibling.previousElementSibling;
+        }
+        current = current.parentElement;
+      }
+    }
     window.addEventListener("resize", updateMetrics);
 
     return () => {
@@ -141,7 +152,7 @@ export function VirtualCardGrid<T>({
 
   useLayoutEffect(() => {
     scrollElement?.scrollTo({ top: 0 });
-  }, [resetScrollKey, columns, scrollElement]);
+  }, [resetScrollKey, scrollElement]);
 
   const virtualItems = virtualizer.getVirtualItems();
   const visibleItems = useMemo(() => {

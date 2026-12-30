@@ -31,23 +31,26 @@ export function useCachedEntityImage({
 
     let cancelled = false;
 
-    const ensurePromise = remoteUrl
-      ? ensureEntityImage(kind, id, remoteUrl)
-      : Promise.resolve<string | null>(null);
-
     void (async () => {
       try {
         const existing = await resolveEntityImagePath(kind, id);
-        if (!cancelled && existing) {
+        if (cancelled) return;
+        if (existing) {
           setLocalSrc(toLocalImageSrc(existing));
+          return;
         }
+      } catch {
+        // fall through to ensure when resolving the local cache fails
+      }
+      if (cancelled || !remoteUrl) return;
 
-        const path = await ensurePromise;
+      try {
+        const path = await ensureEntityImage(kind, id, remoteUrl);
         if (!cancelled && path) {
           setLocalSrc(toLocalImageSrc(path));
         }
       } catch {
-        // keep remoteUrl fallback when local cache resolve fails
+        // keep remoteUrl fallback when local cache ensure fails
       }
     })();
 

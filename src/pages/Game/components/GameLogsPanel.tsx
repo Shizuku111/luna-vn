@@ -77,13 +77,19 @@ export function GameLogsPanel({ gameId }: GameLogsPanelProps) {
     void refresh(true);
     void listen(GAME_LOGS_CHANGED_EVENT, () => {
       void refresh(false);
-    }).then((fn) => {
-      if (cancelled) {
-        fn();
-        return;
-      }
-      unlisten = fn;
-    });
+    })
+      .then((fn) => {
+        if (cancelled) {
+          fn();
+          return;
+        }
+        unlisten = fn;
+      })
+      .catch((error) => {
+        if (!cancelled) {
+          console.error("监听游戏日志事件失败", error);
+        }
+      });
 
     return () => {
       cancelled = true;

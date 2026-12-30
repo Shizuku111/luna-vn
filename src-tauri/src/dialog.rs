@@ -1,4 +1,5 @@
 use serde::Deserialize;
+use std::sync::mpsc;
 use tauri::{AppHandle, Manager, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
 
@@ -33,7 +34,14 @@ pub async fn pick_file_at_default(
         builder = builder.add_filter(filter.name.as_str(), &extensions);
     }
 
-    let Some(file) = builder.blocking_pick_file() else {
+    let (tx, rx) = mpsc::channel();
+    builder.pick_file(move |file| {
+        let _ = tx.send(file);
+    });
+    let file = tauri::async_runtime::spawn_blocking(move || rx.recv().ok().flatten())
+        .await
+        .map_err(|err| err.to_string())?;
+    let Some(file) = file else {
         return Ok(None);
     };
     let path = file

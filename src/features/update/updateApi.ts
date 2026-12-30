@@ -13,6 +13,6 @@ export async function checkAppUpdate(): Promise<AppUpdateInfo> {
   return invoke<AppUpdateInfo>("check_app_update");
 }
 
-export async function downloadAndInstallUpdate(url: string): Promise<void> {
-  await invoke("download_and_install_update", { url });
+export async function downloadAndInstallUpdate(): Promise<void> {
+  await invoke("download_and_install_update");
 }

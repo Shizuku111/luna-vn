@@ -103,6 +103,7 @@ export function useBatchImportController({
   const matchTokenRef = useRef(0);
   const importTokenRef = useRef(0);
   const importStopRef = useRef(false);
+  const batchSavedCountRef = useRef(0);
   const rowsRef = useRef(rows);
   const scanningRef = useRef(scanning);
   const matchingRef = useRef(matching);
@@ -300,6 +301,7 @@ export function useBatchImportController({
 
     const token = ++importTokenRef.current;
     importStopRef.current = false;
+    batchSavedCountRef.current = 0;
     setImporting(true);
     setJobProgress({
       kind: "import",
@@ -330,13 +332,22 @@ export function useBatchImportController({
             continue;
           }
           const result = await importRow(latest, token);
-          if (result === "ok") savedCount += 1;
-          if (result === "partial") {
+          if (result === "ok" || result === "partial") {
             savedCount += 1;
-            partialCount += 1;
+            batchSavedCountRef.current += 1;
           }
+          if (result === "partial") partialCount += 1;
           if (result === "fail") failedCount += 1;
-          if (token !== importTokenRef.current) return;
+          if (token !== importTokenRef.current) {
+            if (
+              (result === "ok" || result === "partial") &&
+              batchSavedCountRef.current > 0
+            ) {
+              batchSavedCountRef.current = 0;
+              onSaved?.();
+            }
+            return;
+          }
           setJobProgress((current) => {
             if (!current || current.kind !== "import") return current;
             const ok = result === "ok" || result === "partial";
@@ -356,11 +367,13 @@ export function useBatchImportController({
       );
       await Promise.all(workers);
     } finally {
-      const softStopped = importStopRef.current;
-      if (token === importTokenRef.current || softStopped) {
+      const isCurrent = token === importTokenRef.current;
+      if (isCurrent) {
+        const softStopped = importStopRef.current;
         setImporting(false);
         importingRef.current = false;
         setJobProgress(null);
+        batchSavedCountRef.current = 0;
         if (savedCount > 0) {
           onSaved?.();
         }
@@ -400,6 +413,7 @@ export function useBatchImportController({
     const token = ++scanTokenRef.current;
     matchTokenRef.current += 1;
     importTokenRef.current += 1;
+    batchSavedCountRef.current = 0;
     setMatching(false);
     setImporting(false);
     setJobProgress(null);
@@ -669,6 +683,10 @@ export function useBatchImportController({
     importingRef.current = false;
     setImporting(false);
     setJobProgress(null);
+    if (batchSavedCountRef.current > 0) {
+      batchSavedCountRef.current = 0;
+      onSaved?.();
+    }
     onClose();
   }
 

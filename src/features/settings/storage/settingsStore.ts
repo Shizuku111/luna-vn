@@ -8,6 +8,17 @@ const CLOSE_BEHAVIOR_KEY = "closeBehavior";
 const BANGUMI_MAX_CONCURRENT_KEY = "bangumiMaxConcurrent";
 const store = new LazyStore("settings.json");
 
+let writeQueue: Promise<void> = Promise.resolve();
+
+function enqueueWrite<T>(task: () => Promise<T>): Promise<T> {
+  const result = writeQueue.then(task, task);
+  writeQueue = result.then(
+    () => undefined,
+    () => undefined,
+  );
+  return result;
+}
+
 export const BANGUMI_MAX_CONCURRENT_DEFAULT = 5;
 export const BANGUMI_MAX_CONCURRENT_MIN = 1;
 export const BANGUMI_MAX_CONCURRENT_MAX = 10;
@@ -77,9 +88,11 @@ export async function getShowNsfw(): Promise<boolean> {
   return typeof value === "boolean" ? value : true;
 }
 
-export async function setShowNsfw(showNsfw: boolean): Promise<void> {
-  await store.set(SHOW_NSFW_KEY, showNsfw);
-  await store.save();
+export function setShowNsfw(showNsfw: boolean): Promise<void> {
+  return enqueueWrite(async () => {
+    await store.set(SHOW_NSFW_KEY, showNsfw);
+    await store.save();
+  });
 }
 
 export async function getShowOriginalName(): Promise<boolean> {
@@ -87,11 +100,13 @@ export async function getShowOriginalName(): Promise<boolean> {
   return typeof value === "boolean" ? value : true;
 }
 
-export async function setShowOriginalName(
+export function setShowOriginalName(
   showOriginalName: boolean,
 ): Promise<void> {
-  await store.set(SHOW_ORIGINAL_NAME_KEY, showOriginalName);
-  await store.save();
+  return enqueueWrite(async () => {
+    await store.set(SHOW_ORIGINAL_NAME_KEY, showOriginalName);
+    await store.save();
+  });
 }
 
 export async function getAppearance(): Promise<AppearanceModeValue> {
@@ -99,11 +114,13 @@ export async function getAppearance(): Promise<AppearanceModeValue> {
   return isAppearanceMode(value) ? value : AppearanceMode.Light;
 }
 
-export async function setAppearance(
+export function setAppearance(
   appearance: AppearanceModeValue,
 ): Promise<void> {
-  await store.set(APPEARANCE_KEY, appearance);
-  await store.save();
+  return enqueueWrite(async () => {
+    await store.set(APPEARANCE_KEY, appearance);
+    await store.save();
+  });
 }
 
 export async function getLEPath(): Promise<string> {
@@ -112,9 +129,11 @@ export async function getLEPath(): Promise<string> {
   return "";
 }
 
-export async function setLEPath(path: string): Promise<void> {
-  await store.set(LE_PATH_KEY, path);
-  await store.save();
+export function setLEPath(path: string): Promise<void> {
+  return enqueueWrite(async () => {
+    await store.set(LE_PATH_KEY, path);
+    await store.save();
+  });
 }
 
 export async function getCloseBehavior(): Promise<CloseBehaviorValue> {
@@ -122,11 +141,13 @@ export async function getCloseBehavior(): Promise<CloseBehaviorValue> {
   return isCloseBehavior(value) ? value : CloseBehavior.Ask;
 }
 
-export async function setCloseBehavior(
+export function setCloseBehavior(
   closeBehavior: CloseBehaviorValue,
 ): Promise<void> {
-  await store.set(CLOSE_BEHAVIOR_KEY, closeBehavior);
-  await store.save();
+  return enqueueWrite(async () => {
+    await store.set(CLOSE_BEHAVIOR_KEY, closeBehavior);
+    await store.save();
+  });
 }
 
 export async function getBangumiMaxConcurrent(): Promise<number> {
@@ -135,9 +156,11 @@ export async function getBangumiMaxConcurrent(): Promise<number> {
   return clampBangumiMaxConcurrent(value);
 }
 
-export async function setBangumiMaxConcurrent(value: number): Promise<number> {
+export function setBangumiMaxConcurrent(value: number): Promise<number> {
   const next = clampBangumiMaxConcurrent(value);
-  await store.set(BANGUMI_MAX_CONCURRENT_KEY, next);
-  await store.save();
-  return next;
+  return enqueueWrite(async () => {
+    await store.set(BANGUMI_MAX_CONCURRENT_KEY, next);
+    await store.save();
+    return next;
+  });
 }

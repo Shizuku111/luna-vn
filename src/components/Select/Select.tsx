@@ -5,6 +5,7 @@ import {
   useRef,
   useState,
   type CSSProperties,
+  type KeyboardEvent as ReactKeyboardEvent,
 } from "react";
 import { createPortal } from "react-dom";
 import { ChevronDownIcon } from "@/components/icons";
@@ -107,6 +108,40 @@ export function Select<T extends string = string>({
     };
   }, [open, options.length, value]);
 
+  function getOptionButtons() {
+    return Array.from(
+      panelRef.current?.querySelectorAll<HTMLButtonElement>('[role="option"]') ??
+        [],
+    );
+  }
+
+  function focusTrigger() {
+    rootRef.current
+      ?.querySelector<HTMLButtonElement>(".select-trigger")
+      ?.focus();
+  }
+
+  function focusOption(index: number) {
+    const buttons = getOptionButtons();
+    if (buttons.length === 0) return;
+    const clamped =
+      ((index % buttons.length) + buttons.length) % buttons.length;
+    buttons[clamped]?.focus();
+  }
+
+  useEffect(() => {
+    if (!open) return;
+    const buttons = getOptionButtons();
+    const selectedIndex = options.findIndex(
+      (option) => option.value === value,
+    );
+    const target =
+      buttons[selectedIndex >= 0 ? selectedIndex : 0] ?? buttons[0];
+    target?.focus();
+    // Only focus when the panel opens or the selected value changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, value]);
+
   useEffect(() => {
     if (!open) return;
 
@@ -123,7 +158,44 @@ export function Select<T extends string = string>({
 
     function handleKeyDown(event: KeyboardEvent) {
       if (event.key === "Escape") {
+        event.preventDefault();
         setOpen(false);
+        focusTrigger();
+        return;
+      }
+      if (event.key !== "Tab") {
+        const buttons = getOptionButtons();
+        if (buttons.length === 0) return;
+        const currentIndex = buttons.indexOf(
+          document.activeElement as HTMLButtonElement,
+        );
+        if (event.key === "ArrowDown") {
+          event.preventDefault();
+          focusOption(currentIndex < 0 ? 0 : currentIndex + 1);
+          return;
+        }
+        if (event.key === "ArrowUp") {
+          event.preventDefault();
+          focusOption(currentIndex < 0 ? buttons.length - 1 : currentIndex - 1);
+          return;
+        }
+        if (event.key === "Home") {
+          event.preventDefault();
+          focusOption(0);
+          return;
+        }
+        if (event.key === "End") {
+          event.preventDefault();
+          focusOption(buttons.length - 1);
+          return;
+        }
+        if (event.key === "Enter" || event.key === " ") {
+          if (currentIndex < 0) return;
+          event.preventDefault();
+          const optionValue = buttons[currentIndex]?.dataset.value;
+          const option = options.find((item) => item.value === optionValue);
+          if (option) handleSelectOption(option.value);
+        }
       }
     }
 
@@ -134,7 +206,8 @@ export function Select<T extends string = string>({
       document.removeEventListener("mousedown", handlePointerDown);
       document.removeEventListener("keydown", handleKeyDown);
     };
-  }, [open]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, options]);
 
   useEffect(() => {
     if (disabled && open) {
@@ -145,11 +218,20 @@ export function Select<T extends string = string>({
   function handleSelectOption(next: T) {
     onChange(next);
     setOpen(false);
+    focusTrigger();
   }
 
   function handleTriggerClick() {
     if (disabled) return;
     setOpen((current) => !current);
+  }
+
+  function handleTriggerKeyDown(event: ReactKeyboardEvent<HTMLButtonElement>) {
+    if (disabled) return;
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      setOpen(true);
+    }
   }
 
   const panel =
@@ -170,6 +252,7 @@ export function Select<T extends string = string>({
                     <button
                       type="button"
                       role="option"
+                      data-value={option.value}
                       aria-selected={isSelected}
                       className={`select-option${isSelected ? " is-selected" : ""}`}
                       title={option.label}
@@ -200,6 +283,7 @@ export function Select<T extends string = string>({
         disabled={disabled}
         title={title ?? selected?.label ?? value}
         onClick={handleTriggerClick}
+        onKeyDown={handleTriggerKeyDown}
       >
         {label ? <span className="select-label">{label}</span> : null}
         <span className="select-value">{selected?.label ?? value}</span>

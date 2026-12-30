@@ -24,14 +24,6 @@ pub(crate) fn write_launch_meta(game: &LibraryGame) -> Result<(), String> {
     ensure_luna_vn_notice(&meta_dir);
 
     let meta_path = meta_dir.join("meta.json");
-    let file = std::fs::File::create(&meta_path).map_err(|err| {
-        format!(
-            "无法写入 meta.json（{}）：{}",
-            meta_path.display(),
-            err
-        )
-    })?;
-
     let meta = serde_json::json!({
         "id": game.id,
         "bangumiId": game.bangumi_id,
@@ -40,10 +32,8 @@ pub(crate) fn write_launch_meta(game: &LibraryGame) -> Result<(), String> {
         "favorite": game.favorite,
         "wishlist": game.wishlist,
     });
-
-    serde_json::to_writer_pretty(file, &meta).map_err(|err| {
-        format!("写入 meta.json 失败：{}", err)
-    })?;
-
-    Ok(())
+    let bytes = serde_json::to_vec_pretty(&meta)
+        .map_err(|err| format!("写入 meta.json 失败：{}", err))?;
+    crate::image_util::write_bytes_atomic(&meta_path, &bytes)
+        .map_err(|err| format!("写入 meta.json 失败：{}", err))
 }

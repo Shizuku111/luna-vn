@@ -33,7 +33,19 @@ jobs:
           workspaces: "./src-tauri -> target"
 
       - name: Install frontend dependencies
-        run: pnpm install
+        run: pnpm install --frozen-lockfile
+
+      - name: Run frontend checks
+        run: |
+          pnpm typecheck
+          pnpm test
+          pnpm lint
+
+      - name: Run Rust checks
+        working-directory: src-tauri
+        run: |
+          cargo test --lib
+          cargo clippy --all-targets -- -D warnings
 
       - name: Build and upload Windows installer
         uses: tauri-apps/tauri-action@v1
@@ -43,9 +55,7 @@ jobs:
           tagName: v__VERSION__
           releaseName: Luna VN v__VERSION__
           releaseBody: |
-            ## 更新说明
-            ### 修复
-            - 修复首页推荐卡片原名、中文名被截断：原名最多两行，高度不够时改为一行；中文名固定一行
+            ## Luna VN v__VERSION__
 
             下载下方安装包安装即可。
 

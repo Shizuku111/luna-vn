@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useEffectEvent, useMemo, useState, type ReactNode } from "react";
+import { lazy, Suspense, useCallback, useEffect, useEffectEvent, useMemo, useState, type ReactNode } from "react";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { Button } from "@/components/Button";
@@ -145,23 +145,26 @@ export function HomePage({
   const [editingGame, setEditingGame] = useState<LibraryGame | null>(null);
   const logsSeq = useRefreshSeq();
 
-  async function refreshLogs(showLoading: boolean) {
-    const seq = logsSeq.begin();
-    if (showLoading) setLogsLoading(true);
-    try {
-      const nextLogs = await listRecentGameLogs(100);
-      if (!logsSeq.isCurrent(seq)) return;
-      setLogs(nextLogs);
-    } catch (err) {
-      if (!logsSeq.isCurrent(seq)) return;
-      if (showLoading) {
-        MessagePlugin.error(toErrorMessage(err, "加载游戏日志失败"));
-        setLogs([]);
+  const refreshLogs = useCallback(
+    async (showLoading: boolean) => {
+      const seq = logsSeq.begin();
+      if (showLoading) setLogsLoading(true);
+      try {
+        const nextLogs = await listRecentGameLogs(100);
+        if (!logsSeq.isCurrent(seq)) return;
+        setLogs(nextLogs);
+      } catch (err) {
+        if (!logsSeq.isCurrent(seq)) return;
+        if (showLoading) {
+          MessagePlugin.error(toErrorMessage(err, "加载游戏日志失败"));
+          setLogs([]);
+        }
+      } finally {
+        if (logsSeq.isCurrent(seq)) setLogsLoading(false);
       }
-    } finally {
-      if (logsSeq.isCurrent(seq)) setLogsLoading(false);
-    }
-  }
+    },
+    [logsSeq],
+  );
 
   const onRefreshLogs = useEffectEvent((showLoading: boolean) => {
     void refreshLogs(showLoading);
@@ -177,13 +180,19 @@ export function HomePage({
 
     void listen(GAME_LOGS_CHANGED_EVENT, () => {
       onRefreshLogs(false);
-    }).then((fn) => {
-      if (disposed) {
-        fn();
-        return;
-      }
-      unlisten = fn;
-    });
+    })
+      .then((fn) => {
+        if (disposed) {
+          fn();
+          return;
+        }
+        unlisten = fn;
+      })
+      .catch((error) => {
+        if (!disposed) {
+          console.error("监听游戏日志事件失败", error);
+        }
+      });
 
     return () => {
       disposed = true;
@@ -198,6 +207,18 @@ export function HomePage({
     [games, featuredGame],
   );
 
+  const handleGameLaunched = useCallback(() => {
+    void refreshLogs(false);
+  }, [refreshLogs]);
+
+  const handleGameDeleted = useCallback(
+    (game: LibraryGame) => {
+      removeGame(game.id);
+      setLogs((list) => list.filter((item) => item.gameId !== game.id));
+    },
+    [removeGame],
+  );
+
   const {
     handleLaunchGame,
     handleRevealGame,
@@ -209,16 +230,16 @@ export function HomePage({
   } = useGameActions({
     showOriginalName,
     onUpdated: upsertGame,
-    onLaunched: () => void refreshLogs(false),
-    onDeleted: (game) => {
-      removeGame(game.id);
-      setLogs((list) => list.filter((item) => item.gameId !== game.id));
-    },
+    onLaunched: handleGameLaunched,
+    onDeleted: handleGameDeleted,
   });
 
-  function handleOpenGameCard(game: LibraryGame, origin?: DOMRect) {
-    onOpenGame?.(game.id, origin ?? null);
-  }
+  const handleOpenGameCard = useCallback(
+    (game: LibraryGame, origin?: DOMRect) => {
+      onOpenGame?.(game.id, origin ?? null);
+    },
+    [onOpenGame],
+  );
 
   function handleCloseEdit() {
     setEditingGame(null);

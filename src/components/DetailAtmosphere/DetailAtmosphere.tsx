@@ -1,6 +1,7 @@
 import { useDetailOverlayAtmosphere } from "@/components/DetailOverlay";
 import type { CSSProperties } from "react";
 import { createPortal } from "react-dom";
+import { cssBackgroundImageUrl } from "@/utils/cssUrl";
 import "./DetailAtmosphere.css";
 
 type DetailAtmosphereProps = {
@@ -36,7 +37,7 @@ export function DetailAtmosphere({
       {imageUrl ? (
         <div
           className="detail-atmosphere-blur"
-          style={{ backgroundImage: `url(${imageUrl})` }}
+          style={{ backgroundImage: cssBackgroundImageUrl(imageUrl) }}
         />
       ) : null}
       <div className="detail-atmosphere-wash" />

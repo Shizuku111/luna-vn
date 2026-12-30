@@ -26,7 +26,7 @@
       "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' asset: http://asset.localhost https://asset.localhost https://*.bgm.tv https://bgm.tv data: blob:; connect-src ipc: http://ipc.localhost https://api.bgm.tv https://bgm.tv https://*.bgm.tv; font-src 'self' data:",
       "assetProtocol": {
         "enable": true,
-        "scope": ["$APPDATA/**", "$APPLOCALDATA/**", "**/.LunaVN/**"]
+        "scope": ["$APPDATA/image-cache/**", "$APPLOCALDATA/image-cache/**"]
       }
     }
   },

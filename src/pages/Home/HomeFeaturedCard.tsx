@@ -11,6 +11,7 @@ import {
   type LibraryGame,
 } from "@/features/library";
 import { useGameCoverUrl } from "@/hooks/useGameCoverUrl";
+import { cssBackgroundImageUrl } from "@/utils/cssUrl";
 import "./HomeFeaturedCard.css";
 
 export type HomeFeaturedSource = "open" | "import";
@@ -97,7 +98,7 @@ export function HomeFeaturedCard({
         <div className="home-featured-card-bg" aria-hidden>
           <div
             className="home-featured-card-bg-image"
-            style={{ backgroundImage: `url("${coverUrl.replace(/"/g, '\\"')}")` }}
+            style={{ backgroundImage: cssBackgroundImageUrl(coverUrl) }}
           />
         </div>
       ) : (

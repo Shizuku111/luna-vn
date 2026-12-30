@@ -562,6 +562,14 @@ pub fn list_library_persons(
               gender, blood_type, birth_year, birth_mon, birth_day,
               favorite, created_at, updated_at
             FROM persons
+            WHERE EXISTS (
+              SELECT 1 FROM game_persons gp WHERE gp.person_id = persons.id
+            )
+            OR EXISTS (
+              SELECT 1 FROM character_persons cp
+              INNER JOIN game_characters gc ON gc.character_id = cp.character_id
+              WHERE cp.person_id = persons.id
+            )
             ORDER BY name COLLATE NOCASE ASC, id ASC
             "#,
         )
@@ -753,6 +761,14 @@ pub fn save_library_persons(
               gender, blood_type, birth_year, birth_mon, birth_day,
               favorite, created_at, updated_at
             FROM persons
+            WHERE EXISTS (
+              SELECT 1 FROM game_persons gp WHERE gp.person_id = persons.id
+            )
+            OR EXISTS (
+              SELECT 1 FROM character_persons cp
+              INNER JOIN game_characters gc ON gc.character_id = cp.character_id
+              WHERE cp.person_id = persons.id
+            )
             ORDER BY name COLLATE NOCASE ASC, id ASC
             "#,
         )
@@ -800,19 +816,16 @@ pub fn delete_library_person(
         .map_err(|err| err.to_string())?;
 
     {
-        let glob_a = format!(r#"*"id":{}[!0-9]*"#, id);
-        let glob_b = format!(r#"*"id": {}[!0-9]*"#, id);
         let mut stmt = tx
             .prepare(
                 r#"
                 SELECT game_id, character_id, actors
                 FROM game_characters
-                WHERE actors GLOB ?1 OR actors GLOB ?2
                 "#,
             )
             .map_err(|err| err.to_string())?;
         let rows = stmt
-            .query_map(params![glob_a, glob_b], |row| {
+            .query_map([], |row| {
                 Ok((
                     row.get::<_, i64>(0)?,
                     row.get::<_, i64>(1)?,

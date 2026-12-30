@@ -24,8 +24,8 @@ const ensureSemaphores: Record<EntityImageKind, Semaphore> = {
 
 const ensureInflight = new Map<string, Promise<string | null>>();
 
-function cacheKey(kind: EntityImageKind, id: number) {
-  return `${kind}:${id}`;
+function cacheKey(kind: EntityImageKind, id: number, url: string) {
+  return `${kind}:${id}:${url}`;
 }
 
 function acquireEnsureSlot(kind: EntityImageKind): Promise<void> {
@@ -84,7 +84,7 @@ export async function ensureEntityImage(
   const url = remoteUrl?.trim() || null;
   if (!url) return null;
 
-  const key = cacheKey(kind, id);
+  const key = cacheKey(kind, id, url);
   const existing = ensureInflight.get(key);
   if (existing) return existing;
 

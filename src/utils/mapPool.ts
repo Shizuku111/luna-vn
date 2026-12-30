@@ -7,12 +7,18 @@ export async function mapPool<T, R>(
   const limit = Math.max(1, Math.min(concurrency, items.length));
   const results = new Array<R>(items.length);
   let nextIndex = 0;
+  let failed = false;
 
   async function worker() {
-    while (nextIndex < items.length) {
+    while (!failed && nextIndex < items.length) {
       const index = nextIndex;
       nextIndex += 1;
-      results[index] = await mapper(items[index] as T, index);
+      try {
+        results[index] = await mapper(items[index] as T, index);
+      } catch (err) {
+        failed = true;
+        throw err;
+      }
     }
   }
 

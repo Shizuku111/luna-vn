@@ -5,7 +5,7 @@ use tauri::State;
 use crate::db::{chrono_like_now, LibraryDb};
 
 use super::cover::attach_cover_path;
-use super::{attach_archive, map_game_row_at, LibraryGame};
+use super::{attach_archives, map_game_row_at, LibraryGame};
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -127,14 +127,19 @@ pub fn list_library_game_relations(
         for row in mapped {
             let (related_game_id, relation, sort_order, game) =
                 row.map_err(|err| err.to_string())?;
-            items.push((
-                related_game_id,
-                relation,
-                sort_order,
-                attach_archive(&conn, game)?,
-            ));
+            items.push((related_game_id, relation, sort_order, game));
         }
+        let games = attach_archives(
+            &conn,
+            items.iter().map(|item| item.3.clone()).collect(),
+        )?;
         items
+            .into_iter()
+            .zip(games)
+            .map(|((related_game_id, relation, sort_order, _), game)| {
+                (related_game_id, relation, sort_order, game)
+            })
+            .collect::<Vec<_>>()
     };
 
     Ok(rows
